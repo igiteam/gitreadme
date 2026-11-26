@@ -3,6 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<!-- Prevent browsers and intermediary caches from storing this page -->
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate, max-age=0">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+
 <title>GitHub README Reader</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/github-markdown-css@5/github-markdown.min.css"/>
 <style>
@@ -15,6 +21,7 @@
     background: #fff;
     color: #111;
   }
+  table td {padding: 6px }
   @media (prefers-color-scheme: dark) {
     body { background: #0d1117; color: #e6edf3; }
     #bar { background: #161b22; border-color: #30363d; }
@@ -22,8 +29,11 @@
     #bar button { background: #21262d; color: #e6edf3; border-color: #30363d; }
     #bar button:hover { background: #30363d; }
     #bar button.on { background: #238636; border-color: #2ea043; color: #fff; }
+    #bar button:disabled { opacity: 0.4; cursor: default; background: #21262d; }
     #status { color: #8b949e; }
   }
+
+  /* ---- top bar: horizontally scrollable on overflow ---- */
   #bar {
     position: sticky;
     top: 0;
@@ -35,6 +45,23 @@
     gap: 8px;
     align-items: center;
     font-size: 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+  #bar > * { flex: 0 0 auto; }
+  #bar input {
+    font: inherit;
+    flex: 0 0 auto;
+    padding: 3px 6px;
+    border: 1px solid #bbb;
+    border-radius: 3px;
+    /* default (desktop): grow to fill leftover space */
+    flex: 1 1 480px;
+    min-width: 480px;
+    max-width: none;
   }
   #bar button {
     font: inherit;
@@ -43,17 +70,43 @@
     background: #fff;
     cursor: pointer;
     border-radius: 3px;
+    white-space: nowrap;
   }
   #bar button:hover { background: #eee; }
   #bar button.on { background: #1a7f37; border-color: #1a7f37; color: #fff; }
-  #bar input {
-    font: inherit;
-    flex: 1;
-    min-width: 120px;
-    padding: 3px 6px;
-    border: 1px solid #bbb;
-    border-radius: 3px;
+  #bar button:disabled { opacity: 0.4; cursor: default; background: #fff; }
+  #bar button:disabled:hover { background: #fff; }
+  #bar button.flash { background: #238636; border-color: #2ea043; color: #fff; }
+  @media (prefers-color-scheme: dark) {
+    #bar button:disabled { background: #21262d; }
+    #bar button:disabled:hover { background: #21262d; }
   }
+
+  /* ---- responsive widths ---- */
+  /* Large desktop */
+  @media (min-width: 1100px) {
+    #bar input { flex: 1 1 640px; min-width: 640px; }
+  }
+  /* Typical laptop */
+  @media (max-width: 1099px) and (min-width: 769px) {
+    #bar input { flex: 1 1 420px; min-width: 420px; }
+  }
+  /* Tablet / large phone landscape */
+  @media (max-width: 768px) and (min-width: 501px) {
+    #bar input { flex: 1 1 260px; min-width: 260px; }
+  }
+  /* Small phones (iPhone SE 1st/2nd/3rd gen = 320 / 375 / 375 wide) */
+  @media (max-width: 500px) {
+    #bar { padding: 5px 6px; gap: 6px; }
+    #bar input { flex: 1 1 180px; min-width: 180px; }
+    #bar button { padding: 3px 8px; }
+  }
+  /* Very narrow (iPhone SE 1st gen portrait = 320px) */
+  @media (max-width: 340px) {
+    #bar input { flex: 1 1 140px; min-width: 140px; }
+    #bar button { padding: 3px 7px; font-size: 11px; }
+  }
+
   #status { padding: 6px 8px; color: #666; font-size: 12px; }
   #status:empty { display: none; }
 
@@ -64,6 +117,11 @@
   }
   #readme { min-height: 100px; }
   #readme:empty { display: none; }
+
+  /* tighter readme padding on phones */
+  @media (max-width: 500px) {
+    #readme-wrap { padding: 16px 14px 48px; }
+  }
 
   #error {
     display: none;
@@ -95,6 +153,8 @@
   <button id="engine" title="Toggle renderer: local marked.js (default, no limit) vs GitHub API (exact, 60/hr, 4KB body limit)">
     Renderer: local
   </button>
+  <button id="copy" disabled title="Copy the resolved README URL to the clipboard">Copy</button>
+  <button id="open" disabled title="Open the actual README on GitHub in a new tab">Open ↗</button>
 </div>
 <div id="status"></div>
 <div id="error"></div>
@@ -115,9 +175,13 @@
   const urlEl    = document.getElementById("url");
   const loadBtn  = document.getElementById("load");
   const engineBtn = document.getElementById("engine");
+  const copyBtn  = document.getElementById("copy");
+  const openBtn  = document.getElementById("open");
   const statusEl = document.getElementById("status");
   const errorEl  = document.getElementById("error");
   const readmeEl = document.getElementById("readme");
+
+  const BASE_TITLE = "GitHub README Reader";
 
   let engine = "local";   // "local" | "github"
   let lastTarget = null;  // for re-render on engine toggle
@@ -132,6 +196,59 @@
     errorEl.textContent = "";
     errorEl.classList.remove("show");
   }
+
+  // ---------- Copy / Open buttons ----------
+  function setLinkButtons(enabled) {
+    copyBtn.disabled = !enabled;
+    openBtn.disabled = !enabled;
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-1000px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function flash(btn, text) {
+    const original = btn.textContent;
+    btn.textContent = text;
+    btn.classList.add("flash");
+    setTimeout(function () {
+      btn.textContent = original;
+      btn.classList.remove("flash");
+    }, 1200);
+  }
+
+  copyBtn.addEventListener("click", async function () {
+    if (!lastTarget) return;
+    const url = lastTarget.htmlUrl;
+    const ok = await copyText(url);
+    if (ok) {
+      flash(copyBtn, "Copied!");
+    } else {
+      window.prompt("Copy this URL:", url);
+    }
+  });
+
+  openBtn.addEventListener("click", function () {
+    if (!lastTarget) return;
+    window.open(lastTarget.htmlUrl, "_blank", "noopener,noreferrer");
+  });
 
   // ---------- marked config (GitHub-flavored) ----------
   marked.setOptions({
@@ -197,7 +314,13 @@
   }
 
   async function ghJson(url) {
-    const res = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+    const res = await fetch(url, {
+      cache: "no-store",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "Cache-Control": "no-cache, no-store, max-age=0"
+      }
+    });
     if (res.status === 404) throw new Error("Not found: " + url);
     if (res.status === 403) throw new Error("GitHub API rate limit hit. Wait an hour or use a token.");
     if (!res.ok) throw new Error("GitHub API " + res.status + " " + res.statusText);
@@ -249,7 +372,6 @@
     const rawBase  = RAW_BASE    + ctx.owner + "/" + ctx.repo + "/" + ctx.branch + "/" + repoDir;
     const blobBase = GITHUB_BLOB + ctx.owner + "/" + ctx.repo + "/blob/" + ctx.branch + "/" + repoDir;
 
-    // Relative image src / video poster / source src → raw.githubusercontent.com
     container.querySelectorAll("img[src], source[src], video[poster]").forEach(function (el) {
       const attr = el.hasAttribute("src") ? "src" : "poster";
       const v = el.getAttribute(attr);
@@ -258,7 +380,6 @@
       try { el.setAttribute(attr, new URL(v, rawBase).href); } catch (e) {}
     });
 
-    // Relative <a href> → github.com blob URL
     container.querySelectorAll("a[href]").forEach(function (a) {
       const v = a.getAttribute("href");
       if (!v) return;
@@ -277,14 +398,11 @@
   function renderLocal(markdown, ctx) {
     const rawHtml = marked.parse(markdown);
     const fixed   = absolutize(rawHtml, ctx);
-    // Default DOMPurify profile — keeps <img>, <details>, <summary>, <table>, style attrs, etc.
     return window.DOMPurify ? DOMPurify.sanitize(fixed) : fixed;
   }
 
   // ---------- Render: GITHUB API — chunked to bypass 4KB body limit ----------
   async function renderGithub(markdown) {
-    // The raw endpoint caps request body around ~4096 bytes and returns an
-    // empty/truncated body past that without erroring. Split on blank lines.
     const chunks = [];
     let current = "";
     const MAX = 3500;
@@ -304,8 +422,12 @@
     for (const chunk of chunks) {
       const res = await fetch(MARKDOWN_API, {
         method: "POST",
-        headers: { "Content-Type": "text/x-markdown" },
         body: chunk,
+        cache: "no-store",
+        headers: {
+          "Content-Type": "text/x-markdown",
+          "Cache-Control": "no-cache, no-store, max-age=0"
+        }
       });
       if (!res.ok) {
         const body = await res.text().catch(() => "");
@@ -333,6 +455,8 @@
   async function run(input) {
     const parsed = parseInput(input);
     if (!parsed) {
+      document.title = BASE_TITLE;
+      setLinkButtons(false);
       showError("Couldn't parse that. Try https://github.com/owner/repo or owner/repo.");
       return;
     }
@@ -341,6 +465,7 @@
     readmeEl.innerHTML = "";
     lastTarget = null;
     lastMarkdown = null;
+    setLinkButtons(false);
     setStatus("Resolving…");
 
     try {
@@ -362,6 +487,8 @@
       lastTarget = target;
       urlEl.value = target.htmlUrl;
 
+      document.title = target.repo;
+
       setStatus("Fetching markdown… (" + (engine === "github" ? "GitHub API" : "local") + ")");
       const md = await fetchText(target.url);
       lastMarkdown = md;
@@ -371,6 +498,7 @@
 
       setStatus("");
       readmeEl.innerHTML = html;
+      setLinkButtons(true);
 
       try {
         history.replaceState(null, "", "?url=" + encodeURIComponent(target.htmlUrl));
@@ -379,6 +507,8 @@
       console.error(err);
       setStatus("");
       readmeEl.innerHTML = "";
+      document.title = BASE_TITLE;
+      setLinkButtons(false);
       showError(err.message || String(err));
     }
   }
@@ -394,7 +524,6 @@
     engineBtn.textContent = "Renderer: " + engine;
     engineBtn.classList.toggle("on", engine === "github");
 
-    // Re-render current markdown without re-fetching
     if (lastMarkdown && lastTarget) {
       clearError();
       setStatus("Re-rendering (" + engine + ")…");
@@ -405,6 +534,7 @@
       } catch (err) {
         setStatus("");
         readmeEl.innerHTML = "";
+        document.title = BASE_TITLE;
         showError(err.message || String(err));
       }
     }
