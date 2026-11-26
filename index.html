@@ -58,7 +58,6 @@
     padding: 3px 6px;
     border: 1px solid #bbb;
     border-radius: 3px;
-    /* default (desktop): grow to fill leftover space */
     flex: 1 1 480px;
     min-width: 480px;
     max-width: none;
@@ -83,25 +82,20 @@
   }
 
   /* ---- responsive widths ---- */
-  /* Large desktop */
   @media (min-width: 1100px) {
     #bar input { flex: 1 1 640px; min-width: 640px; }
   }
-  /* Typical laptop */
   @media (max-width: 1099px) and (min-width: 769px) {
     #bar input { flex: 1 1 420px; min-width: 420px; }
   }
-  /* Tablet / large phone landscape */
   @media (max-width: 768px) and (min-width: 501px) {
     #bar input { flex: 1 1 260px; min-width: 260px; }
   }
-  /* Small phones (iPhone SE 1st/2nd/3rd gen = 320 / 375 / 375 wide) */
   @media (max-width: 500px) {
     #bar { padding: 5px 6px; gap: 6px; }
     #bar input { flex: 1 1 180px; min-width: 180px; }
     #bar button { padding: 3px 8px; }
   }
-  /* Very narrow (iPhone SE 1st gen portrait = 320px) */
   @media (max-width: 340px) {
     #bar input { flex: 1 1 140px; min-width: 140px; }
     #bar button { padding: 3px 7px; font-size: 11px; }
@@ -118,7 +112,6 @@
   #readme { min-height: 100px; }
   #readme:empty { display: none; }
 
-  /* tighter readme padding on phones */
   @media (max-width: 500px) {
     #readme-wrap { padding: 16px 14px 48px; }
   }
@@ -172,19 +165,19 @@
   const MARKDOWN_API = "https://api.github.com/markdown/raw";
   const PROXY        = "https://api.codetabs.com/v1/proxy/?quest=";
 
-  const urlEl    = document.getElementById("url");
-  const loadBtn  = document.getElementById("load");
+  const urlEl     = document.getElementById("url");
+  const loadBtn   = document.getElementById("load");
   const engineBtn = document.getElementById("engine");
-  const copyBtn  = document.getElementById("copy");
-  const openBtn  = document.getElementById("open");
-  const statusEl = document.getElementById("status");
-  const errorEl  = document.getElementById("error");
-  const readmeEl = document.getElementById("readme");
+  const copyBtn   = document.getElementById("copy");
+  const openBtn   = document.getElementById("open");
+  const statusEl  = document.getElementById("status");
+  const errorEl   = document.getElementById("error");
+  const readmeEl  = document.getElementById("readme");
 
   const BASE_TITLE = "GitHub README Reader";
 
-  let engine = "local";   // "local" | "github"
-  let lastTarget = null;  // for re-render on engine toggle
+  let engine = "local";
+  let lastTarget = null;
   let lastMarkdown = null;
 
   function setStatus(m) { statusEl.textContent = m || ""; }
@@ -197,7 +190,6 @@
     errorEl.classList.remove("show");
   }
 
-  // ---------- Copy / Open buttons ----------
   function setLinkButtons(enabled) {
     copyBtn.disabled = !enabled;
     openBtn.disabled = !enabled;
@@ -250,7 +242,6 @@
     window.open(lastTarget.htmlUrl, "_blank", "noopener,noreferrer");
   });
 
-  // ---------- marked config (GitHub-flavored) ----------
   marked.setOptions({
     gfm: true,
     breaks: false,
@@ -258,7 +249,6 @@
     mangle: false,
   });
 
-  // ---------- Parse input ----------
   function parseInput(input) {
     input = (input || "").trim();
     if (!input) return null;
@@ -296,11 +286,10 @@
     return { kind: "repo", owner, repo };
   }
 
-  // ---------- Fetch helpers ----------
   async function fetchText(url) {
     const attempts = [
-      () => fetch(url, { cache: "no-store" }),
-      () => fetch(PROXY + encodeURIComponent(url), { cache: "no-store" }),
+      () => fetch(url, { cache: "default" }),
+      () => fetch(PROXY + encodeURIComponent(url), { cache: "default" }),
     ];
     let lastErr;
     for (const attempt of attempts) {
@@ -315,10 +304,9 @@
 
   async function ghJson(url) {
     const res = await fetch(url, {
-      cache: "no-store",
+      cache: "default",
       headers: {
-        Accept: "application/vnd.github+json",
-        "Cache-Control": "no-cache, no-store, max-age=0"
+        Accept: "application/vnd.github+json"
       }
     });
     if (res.status === 404) throw new Error("Not found: " + url);
@@ -327,7 +315,6 @@
     return res.json();
   }
 
-  // ---------- Resolve repo -> README ----------
   async function resolveReadme(owner, repo) {
     try {
       const info = await ghJson(GITHUB_API + "/repos/" + owner + "/" + repo + "/readme");
@@ -349,7 +336,7 @@
     for (const name of candidates) {
       const url = RAW_BASE + owner + "/" + repo + "/" + branch + "/" + name;
       try {
-        const res = await fetch(url, { method: "HEAD", cache: "no-store" });
+        const res = await fetch(url, { method: "HEAD", cache: "default" });
         if (res.ok) {
           return {
             owner, repo, branch, path: name, url,
@@ -361,7 +348,6 @@
     throw new Error("No README found in " + owner + "/" + repo + " on branch " + branch);
   }
 
-  // ---------- Fix relative URLs in HTML ----------
   function absolutize(html, ctx) {
     const container = document.createElement("div");
     container.innerHTML = html;
@@ -394,14 +380,12 @@
     return container.innerHTML;
   }
 
-  // ---------- Render: LOCAL (marked.js) — no size limit ----------
   function renderLocal(markdown, ctx) {
     const rawHtml = marked.parse(markdown);
     const fixed   = absolutize(rawHtml, ctx);
     return window.DOMPurify ? DOMPurify.sanitize(fixed) : fixed;
   }
 
-  // ---------- Render: GITHUB API — chunked to bypass 4KB body limit ----------
   async function renderGithub(markdown) {
     const chunks = [];
     let current = "";
@@ -423,10 +407,9 @@
       const res = await fetch(MARKDOWN_API, {
         method: "POST",
         body: chunk,
-        cache: "no-store",
+        cache: "default",
         headers: {
-          "Content-Type": "text/x-markdown",
-          "Cache-Control": "no-cache, no-store, max-age=0"
+          "Content-Type": "text/x-markdown"
         }
       });
       if (!res.ok) {
@@ -441,7 +424,6 @@
     return out;
   }
 
-  // ---------- Render dispatcher ----------
   async function render(markdown, ctx) {
     if (engine === "github") {
       const html = await renderGithub(markdown);
@@ -451,7 +433,6 @@
     return renderLocal(markdown, ctx);
   }
 
-  // ---------- Main ----------
   async function run(input) {
     const parsed = parseInput(input);
     if (!parsed) {
@@ -513,7 +494,6 @@
     }
   }
 
-  // ---------- Wiring ----------
   loadBtn.addEventListener("click", function () { run(urlEl.value); });
   urlEl.addEventListener("keydown", function (e) {
     if (e.key === "Enter") run(urlEl.value);
